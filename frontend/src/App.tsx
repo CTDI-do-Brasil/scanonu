@@ -184,8 +184,35 @@ function applyMacSsidRules(currentData: ScanData): ScanData {
     dataCopy.modelo = 'ZXHN F6645P';
     dataCopy.fabricante = 'ZTE';
   }
+  // Normalizar modelo se for Sagemcom F@ST 5670 / F@ST 5670V2
+  else if (
+    modelUpper.includes('5670V2') || 
+    modelUpper.includes('5670 V2') || 
+    (mfgUpper.includes('SAGEM') && (modelUpper.includes('5670V2') || modelUpper.includes('5670 V2')))
+  ) {
+    dataCopy.modelo = 'F@ST 5670V2';
+    dataCopy.fabricante = 'Sagemcom';
+  }
+  else if (
+    modelUpper.includes('5670') || 
+    modelUpper.includes('FAST5670') || 
+    modelUpper.includes('F@ST5670') || 
+    (mfgUpper.includes('SAGEM') && modelUpper.includes('5670'))
+  ) {
+    dataCopy.modelo = 'F@ST 5670';
+    dataCopy.fabricante = 'Sagemcom';
+  }
   // Normalizar modelo se for ZTE F670L
-  else if (modelUpper.includes('F670') || modelUpper.includes('670L') || modelUpper.includes('670')) {
+  else if (
+    !modelUpper.includes('5670') &&
+    (
+      modelUpper.includes('F670L') ||
+      modelUpper.includes('670L') ||
+      (mfgUpper.includes('ZTE') && (modelUpper.includes('F670') || modelUpper === '670' || modelUpper === 'F670L')) ||
+      modelUpper === 'F670' ||
+      modelUpper === 'F670L'
+    )
+  ) {
     dataCopy.modelo = 'F670L';
     dataCopy.fabricante = 'ZTE';
   }
@@ -3998,7 +4025,7 @@ export default function App() {
               <div className="flex items-center justify-between relative z-10">
                 <div className="overflow-hidden mr-2">
                   <p className="text-xs font-bold truncate text-white">{user?.email}</p>
-                  <p className="text-[10px] text-blue-200/70 font-medium capitalize">{user?.role === 'master' ? 'Master' : user?.role === 'consulta' ? 'Técnico' : user?.role === 'operador' ? 'Operador - Smart Scan' : 'Administrador'} • v1.6.57</p>
+                  <p className="text-[10px] text-blue-200/70 font-medium capitalize">{user?.role === 'master' ? 'Master' : user?.role === 'consulta' ? 'Técnico' : user?.role === 'operador' ? 'Operador - Smart Scan' : 'Administrador'} • v1.6.58</p>
                 </div>
                 <div className="flex gap-1">
                   <button 

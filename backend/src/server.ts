@@ -1388,6 +1388,17 @@ async function connectToDatabase() {
         // Normalizar modelos ZTE e Huawei
         await dbPool.query("UPDATE etiquetas_scan_onu SET modelo = 'F670L' WHERE fabricante = 'ZTE' AND (modelo ILIKE '%F670L%' OR modelo ILIKE '%F670%') AND modelo != 'F670L'");
         await dbPool.query("UPDATE etiquetas_scan_onu SET modelo = 'F6600' WHERE fabricante = 'ZTE' AND (modelo ILIKE '%F6600%' OR modelo ILIKE '%F660%') AND modelo != 'F6600'");
+        // Reverter unidades Sagemcom F@ST 5670 salvas indevidamente como ZTE F670L
+        await dbPool.query(`
+          UPDATE etiquetas_scan_onu 
+          SET fabricante = 'Sagemcom', modelo = 'F@ST 5670' 
+          WHERE modelo = 'F670L' 
+            AND (
+              cpe_sn LIKE 'N7%' 
+              OR gpon_sn LIKE 'SMBS%' 
+              OR UPPER(REPLACE(COALESCE(mac, ''), ':', '')) LIKE 'E4C0E2%'
+            )
+        `);
         await dbPool.query("UPDATE etiquetas_scan_onu SET fabricante = 'ZTE', modelo = 'F6600' WHERE modelo = 'ZXHN F6745' AND gpon_sn <> 'ZTEGDB146E6D' AND REPLACE(REPLACE(COALESCE(mac, ''), ':', ''), '-', '') <> 'D89A0D813A9F' AND data_leitura < '2026-11-05 15:10:00'");
         await dbPool.query("UPDATE etiquetas_scan_onu SET fabricante = 'Huawei', modelo = 'HG8145X6' WHERE (fabricante = 'Huawei' OR fabricante ILIKE '%Huawei%' OR modelo ILIKE '%HG8145%') AND (modelo ILIKE '%HG8145X6%' OR modelo ILIKE '%8145X6%' OR modelo ILIKE '%8145-X6%' OR modelo ILIKE '%HG8145V6%' OR modelo ILIKE '%8145V6%' OR modelo ILIKE '%8145-V6%' OR modelo = 'HG8145V5') AND (fabricante != 'Huawei' OR modelo != 'HG8145X6')");
         await dbPool.query("UPDATE etiquetas_scan_onu SET modelo = 'EG8145V5' WHERE fabricante = 'Huawei' AND (modelo ILIKE '%EG8145V5%' OR modelo ILIKE '%EG8145%') AND modelo != 'EG8145V5'");
@@ -1701,6 +1712,9 @@ function normalizeFabricante(fabricante: string, modelo: string): string {
   }
   if (modelUpper.includes('HG8145') || modelUpper.includes('EG8145') || modelUpper.includes('8145X6') || modelUpper.includes('8145V6') || mfgUpper.includes('HUAWEI')) {
     return 'Huawei';
+  }
+  if (modelUpper.includes('5670') || modelUpper.includes('5655') || modelUpper.includes('5657') || modelUpper.includes('5676') || mfgUpper.includes('SAGEM')) {
+    return 'Sagemcom';
   }
   if (modelUpper.includes('ZXHN') || modelUpper.includes('F6745') || modelUpper.includes('6745') || modelUpper.includes('F674') || modelUpper.includes('F6645') || modelUpper.includes('F6600') || modelUpper.includes('F680') || modelUpper.includes('F670') || mfgUpper.includes('ZTE')) {
     return 'ZTE';
