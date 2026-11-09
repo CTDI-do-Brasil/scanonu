@@ -2708,21 +2708,29 @@ export default function App() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(fast5670ConfirmData)
+        body: JSON.stringify({
+          ...fast5670ConfirmData,
+          overwrite: true,
+          operador: user?.email || 'admin@scanonu.com',
+          targetDb: targetDb || targetDatabase || 'db-scanonu',
+          operacao: user?.operacao || 'CTDI MATRIZ'
+        })
       });
       const resJson = await response.json().catch(() => ({}));
       if (!response.ok || !resJson.success) {
         throw new Error(resJson.error || resJson.details || 'Erro ao salvar no banco');
       }
+
+      setDbMessage({ type: 'success', text: resJson.message || 'F@ST 5670 salvo com sucesso no banco!' });
+      setShowFast5670ConfirmModal(false);
+      setFast5670ConfirmData(null);
+      setFast5670QrData(null);
+      setScreen('idle');
     } catch(err: any) {
       alert('Falha ao salvar. ' + err.message);
+    } finally {
+      setFast5670IsSaving(false);
     }
-    
-    setFast5670IsSaving(false);
-    setShowFast5670ConfirmModal(false);
-    setFast5670ConfirmData(null);
-    setFast5670QrData(null);
-    setScreen('idle');
   };
 
   const handleCopyField = (field: keyof ScanData, value: string) => {
@@ -3990,7 +3998,7 @@ export default function App() {
               <div className="flex items-center justify-between relative z-10">
                 <div className="overflow-hidden mr-2">
                   <p className="text-xs font-bold truncate text-white">{user?.email}</p>
-                  <p className="text-[10px] text-blue-200/70 font-medium capitalize">{user?.role === 'master' ? 'Master' : user?.role === 'consulta' ? 'Técnico' : user?.role === 'operador' ? 'Operador - Smart Scan' : 'Administrador'} • v1.6.56</p>
+                  <p className="text-[10px] text-blue-200/70 font-medium capitalize">{user?.role === 'master' ? 'Master' : user?.role === 'consulta' ? 'Técnico' : user?.role === 'operador' ? 'Operador - Smart Scan' : 'Administrador'} • v1.6.57</p>
                 </div>
                 <div className="flex gap-1">
                   <button 

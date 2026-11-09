@@ -2561,8 +2561,10 @@ app.post('/api/save-label', async (req: any, res: any) => {
     }
 
     const exists = checkRes.rowCount && checkRes.rowCount > 0;
+    const dbExistingModel = exists && checkRes.rows[0]?.modelo ? String(checkRes.rows[0].modelo).toUpperCase() : '';
+    const isDbReconcile = dbExistingModel.includes('5670') || dbExistingModel.includes('NP5454T') || dbExistingModel.includes('6600') || dbExistingModel.includes('UM221E');
 
-    if (exists && !overwrite && !isReconcileModel) {
+    if (exists && !overwrite && !isReconcileModel && !isDbReconcile) {
       return res.status(400).json({
         success: false,
         error: `⚠️ Equipamento (${duplicateType}) já cadastrado no banco de dados! Operação ignorada para evitar duplicidade.`
