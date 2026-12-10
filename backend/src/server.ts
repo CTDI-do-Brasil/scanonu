@@ -2216,11 +2216,25 @@ DIRETRIZES EXAUSTIVAS DE ASSERTIVIDADE VISUAL DE CARACTERES (APLIQUE A TODOS OS 
               "SELECT fabricante, modelo, cpe_sn, gpon_sn, mac, wifi_ssid, wifi_ssid_5g, wifi_key, usuario, web_key, operador_email, COALESCE(NULLIF(NULLIF(password_router, 'N/A'), 'NA'), web_key) AS password_router, web_key AS senha FROM etiquetas_scan_onu WHERE (modelo = 'F@ST 5670' OR modelo = 'F@ST 5670V2') AND ((cpe_sn = $1 AND cpe_sn <> 'N/A' AND cpe_sn <> 'NA') OR (mac = $2 AND mac <> 'N/A'))",
               [scanResult.cpe_sn, scanResult.mac]
             );
-          } else if (normModelo === 'BC-UM221E' || (scanResult.modelo && String(scanResult.modelo).toUpperCase().includes('UM221E'))) {
+          } else if (
+            normModelo === 'BC-UM221E' ||
+            (scanResult.modelo && String(scanResult.modelo).toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221'))
+          ) {
             const cleanScanMac = scanResult.mac ? scanResult.mac.replace(/[^0-9A-F]/ig, '').toUpperCase() : '';
             const cleanScanGpon = scanResult.gpon_sn ? scanResult.gpon_sn.trim().toUpperCase() : '';
             checkRes = await pool.query(
-              "SELECT fabricante, modelo, cpe_sn, gpon_sn, mac, wifi_ssid, wifi_ssid_5g, wifi_key, usuario, web_key, operador_email, COALESCE(NULLIF(NULLIF(password_router, 'N/A'), 'NA'), web_key) AS password_router, web_key AS senha FROM etiquetas_scan_onu WHERE (modelo ILIKE '%BC-UM221E%' OR modelo ILIKE '%UM221E%') AND ((gpon_sn = $1 AND gpon_sn <> 'N/A' AND gpon_sn <> 'NA') OR (REPLACE(REPLACE(mac, ':', ''), '-', '') = $2 AND mac <> 'N/A'))",
+              `SELECT fabricante, modelo, cpe_sn, gpon_sn, mac, wifi_ssid, wifi_ssid_5g, wifi_key, usuario,
+                      COALESCE(NULLIF(NULLIF(web_key, 'N/A'), 'NA'), NULLIF(NULLIF(password_router, 'N/A'), 'NA'), 'N/A') AS web_key,
+                      operador_email,
+                      'N/A' AS password_router,
+                      COALESCE(NULLIF(NULLIF(web_key, 'N/A'), 'NA'), NULLIF(NULLIF(password_router, 'N/A'), 'NA'), 'N/A') AS senha
+               FROM etiquetas_scan_onu
+               WHERE (modelo IS NULL OR modelo <> 'NP5454T')
+                 AND (
+                   (UPPER(TRIM(gpon_sn)) = $1 AND gpon_sn IS NOT NULL AND UPPER(TRIM(gpon_sn)) NOT IN ('N/A', 'NA', ''))
+                   OR (UPPER(REGEXP_REPLACE(COALESCE(mac, ''), '[^A-Z0-9]', '', 'g')) = $2 AND $2 <> '' AND mac IS NOT NULL AND UPPER(TRIM(mac)) NOT IN ('N/A', 'NA', ''))
+                 )
+               LIMIT 1`,
               [cleanScanGpon, cleanScanMac]
             );
           } else if (scanResult.gpon_sn && scanResult.gpon_sn.toUpperCase() !== 'N/A' && scanResult.gpon_sn.toUpperCase() !== 'NA' && !scanResult.gpon_sn.toUpperCase().startsWith('N/A_')) {
@@ -2420,6 +2434,14 @@ app.post('/api/save-label', async (req: any, res: any) => {
         resolvedWebKey = web_key;
       }
     }
+    const isBcUm221eRequest = normalizedModelo === 'BC-UM221E' || (modelo && String(modelo).toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221'));
+    if (isBcUm221eRequest) {
+      if (senha !== undefined && senha !== null && String(senha).trim() !== '' && String(senha).trim().toUpperCase() !== 'N/A' && String(senha).trim().toUpperCase() !== 'NA') {
+        resolvedWebKey = String(senha).trim();
+      } else if (web_key !== undefined && web_key !== null && String(web_key).trim() !== '' && String(web_key).trim().toUpperCase() !== 'N/A' && String(web_key).trim().toUpperCase() !== 'NA') {
+        resolvedWebKey = String(web_key).trim();
+      }
+    }
     let resolvedWifiSsid5g = wifi_ssid_5g || 'N/A';
     if (normalizedModelo.toUpperCase().includes('5676V2') || normalizedModelo.toUpperCase().includes('5676 V2')) {
       if (resolvedWifiSsid5g && resolvedWifiSsid5g !== 'N/A' && resolvedWifiSsid5g.trim() !== '') {
@@ -2516,12 +2538,14 @@ app.post('/api/save-label', async (req: any, res: any) => {
     let checkRes: any = { rowCount: 0 };
     let duplicateType = 'GPON Serial';
 
-    const isBcUm221eModel = normalizedModelo === 'BC-UM221E' || (modelo && (modelo.toUpperCase().includes('BC-UM221E') || modelo.toUpperCase().includes('UM221E')));
+    const isBcUm221eModel = isBcUm221eRequest;
     const isReconcileModel = normalizedModelo === 'NP5454T' || normalizedModelo === 'F@ST 5670' || normalizedModelo === 'F@ST 5670V2' || normalizedModelo === 'ZXHN F6600P' || isBcUm221eModel || chosenDb === 'ScanONU_Claro';
 
     const cleanMac = mac ? mac.replace(/[^0-9A-Z]/ig, '').toUpperCase() : '';
     const cleanCpe = (serial_number || cpe_sn) ? (serial_number || cpe_sn).trim().toUpperCase() : '';
-    const cleanGpon = (pon_id || gpon_sn) ? (pon_id || gpon_sn).trim().toUpperCase() : '';
+    const cleanGpon = isBcUm221eModel
+      ? ((gpon_sn || pon_id) ? String(gpon_sn || pon_id).trim().toUpperCase() : '')
+      : ((pon_id || gpon_sn) ? (pon_id || gpon_sn).trim().toUpperCase() : '');
 
     const checkQueries: string[] = [];
     const checkParams: any[] = [];
@@ -2532,22 +2556,34 @@ app.post('/api/save-label', async (req: any, res: any) => {
     if (cleanOriginalGpon && cleanOriginalGpon !== 'N/A' && cleanOriginalGpon !== 'NA' && !cleanOriginalGpon.startsWith('N/A_')) {
       if (chosenDb === 'ScanONU_Claro') {
         checkQueries.push(`gpon_id = $${paramIndex++}`);
+        checkParams.push(original_gpon);
+      } else if (isBcUm221eModel) {
+        checkQueries.push(`UPPER(TRIM(gpon_sn)) = $${paramIndex++}`);
+        checkParams.push(cleanOriginalGpon);
       } else {
         checkQueries.push(`gpon_sn = $${paramIndex++}`);
+        checkParams.push(original_gpon);
       }
-      checkParams.push(original_gpon);
     }
 
     if (cleanGpon && cleanGpon !== 'N/A' && cleanGpon !== 'NA' && !cleanGpon.startsWith('N/A_') && cleanGpon !== cleanOriginalGpon) {
       if (chosenDb === 'ScanONU_Claro') {
         checkQueries.push(`gpon_id = $${paramIndex++}`);
+        checkParams.push(gpon_sn || pon_id);
+      } else if (isBcUm221eModel) {
+        checkQueries.push(`UPPER(TRIM(gpon_sn)) = $${paramIndex++}`);
+        checkParams.push(cleanGpon);
       } else {
         checkQueries.push(`gpon_sn = $${paramIndex++}`);
+        checkParams.push(gpon_sn || pon_id);
       }
-      checkParams.push(gpon_sn || pon_id);
     }
     if (cleanMac && cleanMac !== 'N/A' && cleanMac !== 'NA' && cleanMac.length >= 6) {
-      checkQueries.push(`REPLACE(REPLACE(mac, ':', ''), '-', '') = $${paramIndex++}`);
+      if (isBcUm221eModel) {
+        checkQueries.push(`UPPER(REGEXP_REPLACE(COALESCE(mac, ''), '[^A-Z0-9]', '', 'g')) = $${paramIndex++}`);
+      } else {
+        checkQueries.push(`REPLACE(REPLACE(mac, ':', ''), '-', '') = $${paramIndex++}`);
+      }
       checkParams.push(cleanMac);
     }
     if (cleanCpe && cleanCpe !== 'N/A' && cleanCpe !== 'NA' && cleanCpe.length >= 4) {
@@ -2698,8 +2734,8 @@ app.post('/api/save-label', async (req: any, res: any) => {
           normalizedModelo === 'F@ST 5670' || 
           normalizedModelo === 'F@ST 5670V2';
         const isBcUm221e = 
-          (dbRow?.modelo && (dbRow.modelo.toUpperCase().includes('BC-UM221E') || dbRow.modelo.toUpperCase().includes('UM221E'))) ||
-          normalizedModelo === 'BC-UM221E';
+          (dbRow?.modelo && String(dbRow.modelo).toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221')) ||
+          isBcUm221eModel;
 
         if (exists && dbRow && (isNP5454T || is5670)) {
           if (is5670) {
@@ -2754,17 +2790,39 @@ app.post('/api/save-label', async (req: any, res: any) => {
           }
         }
 
-        if (exists && dbRow && isBcUm221e) {
-          finalFabricante = (fabricante && fabricante !== dbRow.fabricante) ? fabricante : (dbRow.fabricante || 'Blu-Castle');
-          finalModelo = (modelo && modelo !== dbRow.modelo) ? modelo : (dbRow.modelo || 'BC-UM221E');
+        if (isBcUm221e && ((exists && dbRow) || reconciledGpon)) {
+          finalFabricante = (fabricante && fabricante.trim() !== '' && fabricante.toUpperCase() !== 'N/A') ? fabricante.trim() : (dbRow?.fabricante || 'Blu-Castle');
+          finalModelo = 'BC-UM221E';
           finalCpe = 'N/A';
           finalPasswordRouter = 'N/A';
-          finalMac = (mac && mac !== dbRow.mac) ? mac : (dbRow.mac || 'N/A');
-          finalSsid = (wifi_ssid && wifi_ssid !== dbRow.wifi_ssid) ? wifi_ssid : (dbRow.wifi_ssid || wifi_ssid || 'N/A');
-          finalSsid5g = (resolvedWifiSsid5g && resolvedWifiSsid5g !== dbRow.wifi_ssid_5g) ? resolvedWifiSsid5g : (dbRow.wifi_ssid_5g || resolvedWifiSsid5g || 'N/A');
-          finalWifiKey = (wifi_key && wifi_key !== dbRow.wifi_key) ? wifi_key : ((dbRow.wifi_key && dbRow.wifi_key !== 'N/A' && dbRow.wifi_key !== 'NA') ? dbRow.wifi_key : (wifi_key || 'N/A'));
-          finalWebKey = (resolvedWebKey && resolvedWebKey !== dbRow.web_key) ? resolvedWebKey : ((dbRow.web_key && dbRow.web_key !== 'N/A' && dbRow.web_key !== 'NA') ? dbRow.web_key : (resolvedWebKey || 'N/A'));
-          finalUsuario = (usuario && usuario !== dbRow.usuario) ? usuario : (dbRow.usuario || 'N/A');
+
+          const cleanInputMac = mac && mac.trim() !== '' && mac.trim().toUpperCase() !== 'N/A' && mac.trim().toUpperCase() !== 'NA'
+            ? mac.replace(/[^0-9A-Z]/ig, '').toUpperCase()
+            : '';
+          finalMac = cleanInputMac || dbRow?.mac || reconciledMac || 'N/A';
+
+          finalSsid = (wifi_ssid && wifi_ssid.trim() !== '' && wifi_ssid.trim().toUpperCase() !== 'N/A' && wifi_ssid.trim().toUpperCase() !== 'NA')
+            ? wifi_ssid.trim()
+            : (dbRow?.wifi_ssid || 'N/A');
+          finalSsid5g = (resolvedWifiSsid5g && resolvedWifiSsid5g.trim() !== '' && resolvedWifiSsid5g.trim().toUpperCase() !== 'N/A' && resolvedWifiSsid5g.trim().toUpperCase() !== 'NA')
+            ? resolvedWifiSsid5g.trim()
+            : (dbRow?.wifi_ssid_5g || 'N/A');
+
+          const validInputWifiKey = wifi_key !== undefined && wifi_key !== null && String(wifi_key).trim() !== '' && String(wifi_key).trim().toUpperCase() !== 'N/A' && String(wifi_key).trim().toUpperCase() !== 'NA'
+            ? String(wifi_key).trim()
+            : '';
+          finalWifiKey = validInputWifiKey || ((dbRow?.wifi_key && dbRow.wifi_key !== 'N/A' && dbRow.wifi_key !== 'NA') ? dbRow.wifi_key : 'N/A');
+
+          const validInputSenha = senha !== undefined && senha !== null && String(senha).trim() !== '' && String(senha).trim().toUpperCase() !== 'N/A' && String(senha).trim().toUpperCase() !== 'NA'
+            ? String(senha).trim()
+            : '';
+          const validInputWebKey = web_key !== undefined && web_key !== null && String(web_key).trim() !== '' && String(web_key).trim().toUpperCase() !== 'N/A' && String(web_key).trim().toUpperCase() !== 'NA'
+            ? String(web_key).trim()
+            : '';
+          const preferredBcWebKey = validInputSenha || validInputWebKey || (resolvedWebKey && String(resolvedWebKey).trim().toUpperCase() !== 'N/A' && String(resolvedWebKey).trim().toUpperCase() !== 'NA' ? String(resolvedWebKey).trim() : '');
+          finalWebKey = preferredBcWebKey || ((dbRow?.web_key && dbRow.web_key !== 'N/A' && dbRow.web_key !== 'NA') ? dbRow.web_key : 'N/A');
+
+          finalUsuario = (usuario && usuario.trim() !== '' && usuario.trim().toUpperCase() !== 'N/A') ? usuario.trim() : (dbRow?.usuario || 'admin');
 
           const isValidNewGpon = gpon_sn && 
             gpon_sn.trim() !== '' && 
@@ -2772,10 +2830,10 @@ app.post('/api/save-label', async (req: any, res: any) => {
             gpon_sn.toUpperCase() !== 'NA' && 
             !gpon_sn.toUpperCase().startsWith('N/A_');
 
-          if (isValidNewGpon && gpon_sn.trim().toUpperCase() !== (dbRow.gpon_sn ? dbRow.gpon_sn.trim().toUpperCase() : '')) {
+          if (isValidNewGpon) {
             finalGpon = gpon_sn.trim().toUpperCase();
           } else {
-            finalGpon = dbRow.gpon_sn || ('N/A_' + (mac && mac !== 'N/A' ? mac : Math.random().toString(36).substring(2, 10).toUpperCase()));
+            finalGpon = dbRow?.gpon_sn || reconciledGpon || ('N/A_' + (finalMac && finalMac !== 'N/A' ? finalMac : Math.random().toString(36).substring(2, 10).toUpperCase()));
           }
         }
 
@@ -2824,6 +2882,51 @@ app.post('/api/save-label', async (req: any, res: any) => {
           targetSerial
         ];
         await pool.query(updateQuery, updateValues);
+      } else if (isBcUm221e) {
+        const updateQuery = `
+            UPDATE etiquetas_scan_onu 
+            SET 
+              fabricante = $1,
+              modelo = $2,
+              cpe_sn = $3,
+              mac = $4,
+              wifi_ssid = $5,
+              wifi_ssid_5g = $6,
+              wifi_key = $7,
+              usuario = $8,
+              web_key = $9,
+              operador_email = $10,
+              imagem_url = COALESCE($12, imagem_url),
+              operacao = $13,
+              password_router = $14,
+              gpon_sn = $15,
+              data_leitura = CURRENT_TIMESTAMP
+            WHERE UPPER(TRIM(gpon_sn)) = $11
+               OR (UPPER(REGEXP_REPLACE(COALESCE(mac, ''), '[^A-Z0-9]', '', 'g')) = $16 AND $16 <> '' AND mac IS NOT NULL AND UPPER(TRIM(mac)) NOT IN ('N/A', 'NA', ''))
+            RETURNING gpon_sn, mac, wifi_key, web_key
+        `;
+        const cleanTargetGpon = targetGpon ? String(targetGpon).trim().toUpperCase() : '';
+        const cleanMacParam = cleanMac || (finalMac && finalMac !== 'N/A' ? finalMac.replace(/[^0-9A-Z]/ig, '').toUpperCase() : '');
+        const updateValues = [
+          finalFabricante,
+          finalModelo,
+          finalCpe,
+          finalMac,
+          finalSsid,
+          finalSsid5g,
+          finalWifiKey,
+          finalUsuario,
+          finalWebKey,
+          operador || 'sistema',
+          cleanTargetGpon,
+          zplUrl || imagem_url || null,
+          operacao || 'CTDI MATRIZ',
+          finalPasswordRouter,
+          finalGpon,
+          cleanMacParam
+        ];
+        const bcUpdateRes = await pool.query(updateQuery, updateValues);
+        console.log(`[BC-UM221E SAVE-UPDATE] db=${chosenDb} exists=${Boolean(exists)} reconciled=${Boolean(reconciledGpon)} targetGpon=${cleanTargetGpon} finalGpon=${finalGpon} mac=${finalMac} inWifi=${wifi_key} inSenha=${senha} inWebKey=${web_key} savedWifi=${finalWifiKey} savedWeb=${finalWebKey} rowCount=${bcUpdateRes.rowCount}`, bcUpdateRes.rows[0] || null);
       } else {
         const updateQuery = `
             UPDATE etiquetas_scan_onu 
@@ -2918,8 +3021,15 @@ app.post('/api/save-label', async (req: any, res: any) => {
         }
 
         let finalPasswordRouter = (req.body.password_router !== undefined && req.body.password_router !== null && req.body.password_router.trim() !== '') ? req.body.password_router.trim() : 'N/A';
-        if (normalizedModelo === 'BC-UM221E') {
+        if (isBcUm221eModel) {
           finalPasswordRouter = 'N/A';
+          cpe_sn = 'N/A';
+          gpon_sn = gpon_sn.trim().toUpperCase();
+          if (cleanMac && cleanMac !== 'N/A' && cleanMac !== 'NA') {
+            mac = cleanMac;
+          }
+          if (wifi_key) wifi_key = String(wifi_key).trim();
+          if (resolvedWebKey) resolvedWebKey = String(resolvedWebKey).trim();
         }
 
         const insertValues = [
@@ -2939,6 +3049,9 @@ app.post('/api/save-label', async (req: any, res: any) => {
           operacao || 'CTDI MATRIZ'
         ];
         await pool.query(insertQuery, insertValues);
+        if (isBcUm221eModel) {
+          console.log(`[BC-UM221E SAVE-INSERT] db=${chosenDb} gpon=${gpon_sn} mac=${mac} wifi_key=${wifi_key} web_key=${resolvedWebKey} inSenha=${senha} inWebKey=${web_key}`);
+        }
         console.log(`Dados salvos com sucesso no banco ${chosenDb}. Serial GPON: ${gpon_sn}`);
       }
     }

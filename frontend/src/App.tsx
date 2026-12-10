@@ -485,8 +485,8 @@ function mergeExistingAndScannedData(existing: ScanData, scanned: ScanData): Sca
                   (String(safeScanned.modelo || '').toUpperCase().includes('6600')) ||
                   (String(safeExisting.fabricante || '').toUpperCase().includes('ZTE') && String(safeScanned.modelo || '').toUpperCase().includes('6600')));
 
-  const isBcUm221e = (String(safeExisting.modelo || '').toUpperCase().includes('UM221E')) ||
-                     (String(safeScanned.modelo || '').toUpperCase().includes('UM221E'));
+  const isBcUm221e = (String(safeExisting.modelo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221')) ||
+                     (String(safeScanned.modelo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221'));
 
   if (isClaro) {
     merged.fabricante = 'ZTE';
@@ -572,6 +572,7 @@ function mergeExistingAndScannedData(existing: ScanData, scanned: ScanData): Sca
     merged.gpon_sn = (safeScanned.gpon_sn && safeScanned.gpon_sn !== 'N/A' && safeScanned.gpon_sn !== 'NA' && !safeScanned.gpon_sn.startsWith('N/A_')) 
       ? safeScanned.gpon_sn 
       : (safeExisting.gpon_sn || 'N/A');
+    merged.pon_id = merged.gpon_sn;
 
     merged.wifi_ssid = (safeScanned.wifi_ssid && safeScanned.wifi_ssid !== 'N/A' && safeScanned.wifi_ssid !== 'NA') 
       ? safeScanned.wifi_ssid 
@@ -2662,7 +2663,16 @@ export default function App() {
             merged.web_key = merged.senha;
             const applied = applyMacSsidRules(merged);
             
+            const isBcUm221eApplied = String(applied.modelo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221');
+            if (isBcUm221eApplied) {
+              applied.pon_id = applied.gpon_sn;
+              applied.web_key = applied.senha;
+            }
+            
             setTimeout(() => {
+              if (isBcUm221eApplied) {
+                setTargetDb('db-scanonu');
+              }
               setScreen('result');
             }, 100);
             
@@ -4025,7 +4035,7 @@ export default function App() {
               <div className="flex items-center justify-between relative z-10">
                 <div className="overflow-hidden mr-2">
                   <p className="text-xs font-bold truncate text-white">{user?.email}</p>
-                  <p className="text-[10px] text-blue-200/70 font-medium capitalize">{user?.role === 'master' ? 'Master' : user?.role === 'consulta' ? 'Técnico' : user?.role === 'operador' ? 'Operador - Smart Scan' : 'Administrador'} • v1.6.58</p>
+                  <p className="text-[10px] text-blue-200/70 font-medium capitalize">{user?.role === 'master' ? 'Master' : user?.role === 'consulta' ? 'Técnico' : user?.role === 'operador' ? 'Operador - Smart Scan' : 'Administrador'} • v1.6.59</p>
                 </div>
                 <div className="flex gap-1">
                   <button 
@@ -5646,8 +5656,12 @@ export default function App() {
                                 if (isLockedForModel) return;
                                 const newValue = e.target.value;
                                 let updated = { ...data, [field]: newValue } as any;
+                                const isBcUm221eEdit = String(data.modelo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221');
                                 if (field === 'senha') {
                                   updated.web_key = newValue;
+                                }
+                                if (isBcUm221eEdit && field === 'gpon_sn') {
+                                  updated.pon_id = newValue;
                                 }
                                 if (field === 'mac' || field === 'modelo' || field === 'fabricante') {
                                   updated = applyMacSsidRules(updated);
@@ -5707,20 +5721,29 @@ export default function App() {
                         setIsSavingDb(true);
                         setDbMessage(null);
                         try {
+                          const isBcUm221eSave = String(data.modelo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes('UM221');
+                          const savePayload: any = {
+                            ...data,
+                            original_gpon: existingEquipmentData?.gpon_sn || undefined,
+                            operador: user?.email || 'admin@scanonu.com',
+                            overwrite: equipmentExistsInDb, // Se já existe, envia para sobrescrever
+                            targetDb: targetDb || targetDatabase || (selectedClientMenu === 'claro' ? 'ScanONU_Claro' : 'db-scanonu'),
+                            operacao: (selectedClientMenu === 'claro' || targetDatabase === 'ScanONU_Claro' || data.modelo === 'ZXHN F6600P') ? 'CLARO' : (user?.operacao || 'CTDI MATRIZ')
+                          };
+                          if (isBcUm221eSave) {
+                            savePayload.pon_id = data.gpon_sn;
+                            savePayload.web_key = data.senha || (data as any).web_key;
+                            savePayload.cpe_sn = 'N/A';
+                            savePayload.password_router = 'N/A';
+                            savePayload.targetDb = targetDb || 'db-scanonu';
+                          }
                           const response = await fetch('/api/save-label', {
                             method: 'POST',
                             headers: {
                               'Content-Type': 'application/json',
                               'Authorization': `Bearer ${localStorage.getItem('scanonu_token')}`
                             },
-                            body: JSON.stringify({
-                              ...data,
-                              original_gpon: existingEquipmentData?.gpon_sn || undefined,
-                              operador: user?.email || 'admin@scanonu.com',
-                              overwrite: equipmentExistsInDb, // Se já existe, envia para sobrescrever
-                              targetDb: targetDb || targetDatabase || (selectedClientMenu === 'claro' ? 'ScanONU_Claro' : 'db-scanonu'),
-                              operacao: (selectedClientMenu === 'claro' || targetDatabase === 'ScanONU_Claro' || data.modelo === 'ZXHN F6600P') ? 'CLARO' : (user?.operacao || 'CTDI MATRIZ')
-                            })
+                            body: JSON.stringify(savePayload)
                           });
                           const result = await response.json();
                           if (result.success) {
@@ -5730,6 +5753,10 @@ export default function App() {
                             setCapturedImage(null);
                             setEquipmentExistsInDb(false);
                             setShowDuplicateModal(false);
+                            if (isBcUm221eSave) {
+                              setExistingEquipmentData(null);
+                              setTargetDb(null);
+                            }
                           } else {
                             throw new Error(result.error || 'Erro ao conectar ao banco.');
                           }
